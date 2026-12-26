@@ -71,7 +71,17 @@ def housekeeping(service, collect):
             ORDER BY p.expiry LIMIT 8""", (service.run,)).fetchall()
         invalid=db.execute("""SELECT c.id,c.generation,c.batch_id,c.entity FROM studio.candidates c
             JOIN studio.batches b ON b.id=c.batch_id WHERE c.state='INVALID' AND b.closed IS NOT NULL
-            AND c.proof->>'qc'='FAIL' AND c.proof->>'entity'=c.entity->>'sha'
+            AND (c.proof->>'qc'='FAIL' OR (c.proof->>'qc'='NOT_RUN' AND c.proof->>'K2'='NOT_RUN'
+        AND c.proof->>'reason'='writer_exit_before_qc' AND c.proof->'production'='false'::jsonb
+        AND c.proof->>'attempt'=c.attempt::text AND c.proof->>'generation'=c.generation::text
+        AND c.proof->>'previous'=c.binding->>'epoch' AND c.proof->>'receipt'=c.receipt::text
+        AND c.proof->>'exit' ~ '^[0-9a-f]{64}$' AND c.proof->>'writer' ~ '^[0-9a-f]{64}$'
+        AND c.proof->>'frontier' ~ '^[0-9a-f]{64}$'
+        AND EXISTS(SELECT FROM studio.queue_events e WHERE e.event='candidate_aborted'
+          AND e.error_code='writer_exit_before_qc' AND e.artifact_id=c.id AND e.attempt_id=c.attempt
+          AND e.ordinal=c.ordinal AND e.batch_id=c.batch_id AND e.task_id=c.task
+          AND e.original_expiry=c.expiry AND e.execute_version=c.generation)
+        AND NOT EXISTS(SELECT FROM studio.publications p0 WHERE p0.target=c.target OR p0.id=c.id)) IS TRUE) AND c.proof->>'entity'=c.entity->>'sha'
             AND NOT EXISTS(SELECT 1 FROM studio.disposals WHERE id=c.id)
             ORDER BY b.number LIMIT 4""").fetchall()
     for key,generation,batch,entity in invalid:

@@ -65,7 +65,7 @@ def plan_one(delivery,probe,fixed,sources,lane,mark,ticket,config,scratch,E,cach
             freeze(config,delivery,scope,read(E/f'{slot}-transcript.json'),E)
             extra["opening"]=cc.fingerprint(read(E/'opening.json'))
             mark("opening_choice",target=target,mode=read(E/'opening.json')["mode"],pin=extra["opening"])
-        note(E/'analysis.json',dict(slot=slot,**extra,inputs={k:hashfile(E/f'{slot}-{k}.json')for k in ['body','menu','scope','K1','transcript','recognition']},scope=scope['snapshot']))
+        note(E/'analysis.json',dict(slot=slot,selection=hashfile(E/'selected.json'),**extra,inputs={k:hashfile(E/f'{slot}-{k}.json')for k in ['body','menu','scope','K1','transcript','recognition']},scope=scope['snapshot']))
     def emit(key,obj):
         note(E/(slot+'-'+key+'.json'),obj)
 

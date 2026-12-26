@@ -7,6 +7,9 @@ from barlink_studio.closure import Isolation,finalize,reject_duplicate
 from live_sources import DuplicateSource,freeze,clocks
 from live_plan import plan_one
 from live_picture import make_movie
+from cache_plan import InsufficientFrames, demand, FRAME_BYTES
+from live_guard import require_returned
+from barlink_studio.closure import reject_cache_demand
 from live_cleanup import retire_cache
 from live_io import note,write,idle,hashfile,sha,read
 
@@ -99,6 +102,7 @@ def process_batch(delivery,bid,probe,limits,config,lane,ticket,log,engine,base,s
     sources,opened=clocks(delivery,frozen,records,directory,config["tools"],lane,log)
     shared,store={},{}
     stopped = False
+    declined = 0
     for target in frozen['targets']:
         require(not lane.stopping.is_set() and lane.valid(),'停机中禁止新领取')
         number=target['number']
@@ -127,7 +131,36 @@ def process_batch(delivery,bid,probe,limits,config,lane,ticket,log,engine,base,s
                     dest,shared,begin=begin) is False:
             stopped = True
             break
-        make_movie(delivery,limits,config,pool,opened,selected,lane,ticket,log,engine,dest,scratch,store)
+        try:
+            make_movie(delivery,limits,config,pool,opened,selected,lane,ticket,log,engine,dest,scratch,store)
+        except InsufficientFrames as err:
+            # The rejection has no render grant and writes no candidate. All
+            # earlier target caches must be proven idle before recording it.
+            required,cap=err.args
+            require(config.get("profile")=="registered-acceptance/1" and
+                    config["registration"]["access"]=="registered-staff/1" and safety is not None
+                    and not (dest/"render-intent.json").exists() and not (dest/"cache-lease.json").exists()
+                    and config["cache_mib"]*2**20//FRAME_BYTES==cap, "预检范围或写入状态未知")
+            with lane.take(57,cleanup=True):
+                require(hashfile(dest/'selected.json')==read(dest/'analysis.json')['selection']
+                        and demand(read(dest/'selected.json')['spans'],
+                            {k:len(v.clock.pts) for k,v in pool.items()})==required, "缓存需求已变化")
+                if store:
+                    for key in store.values():
+                        require_returned(directory,read,key)
+                    retire_cache(delivery.volume,scratch,config["scratch"],directory,lane.valid)
+                    store.clear()
+                proof=safety()
+                with delivery.core.transaction() as (db,mode):
+                    delivery.gate(db,mode,normal=True)
+                    require(lane.valid() and not lane.stopping.is_set(), "失去监护")
+                    reject_cache_demand(db,bid,number,UUID(target['plan']),required,cap,proof)
+                    require(lane.valid(), "失去监护")
+                declined += 1
+                log("cache_rejected",batch=str(bid),number=number,required=required,capacity=cap,
+                    message="本目标所需的原帧缓存超过授权容量，未领取渲染任务")
+            continue
+
         require(hashfile(dest/'cache-lease.json')==hashfile(dest/'cache-return.json'),'缓存引用未归还')
         if (dest/'render-video.json').exists():
             with lane.take(40,cleanup=True):
@@ -141,7 +174,11 @@ def process_batch(delivery,bid,probe,limits,config,lane,ticket,log,engine,base,s
                 log("intermediate_retired",key=key,number=number,bytes=video['obj']['size'])
     with lane.take(57,cleanup=True):
         idle(log)
-        retire_cache(delivery.volume,scratch,config["scratch"],directory,lane.valid)
+        if (directory/'owned.jsonl').exists():
+            retire_cache(delivery.volume,scratch,config["scratch"],directory,lane.valid)
+        else:
+            require((declined==len(frozen["targets"]) or stopped) and not store and not list(scratch.iterdir()) and lane.valid()
+                    and not list(directory.glob('clip-*.json')),'无登记但缓存未清')
     if stopped:
         # Final cancellation runs only after listener shutdown and the fenced inventory.
         return

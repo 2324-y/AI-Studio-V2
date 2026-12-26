@@ -10,9 +10,9 @@
 <p align="center"><img width="100%" alt="晨间咖啡店 · 跟着店主、靠近咖啡、走过街角三组同步分镜" src="https://raw.githubusercontent.com/2324-y/AI-Studio-V2/presentation/assets/demo.gif"></p>
 
 <details>
-<summary><strong>播放有声演示 · 00:12</strong> · 钢琴与咖啡店环境声，旁白以字幕呈现</summary>
+<summary><strong>有声演示 · 00:12</strong> · 钢琴与咖啡店环境声，旁白以字幕呈现</summary>
 
-[▶ 播放 12 秒有声演示](https://github.com/2324-y/AI-Studio-V2/blob/presentation/assets/coffee.mp4) · [下载 MP4](https://raw.githubusercontent.com/2324-y/AI-Studio-V2/presentation/assets/coffee.mp4)
+[下载有声演示（MP4 · 1.88 MB）](https://github.com/2324-y/AI-Studio-V2/raw/refs/heads/presentation/assets/coffee.mp4) · [查看视频文件](https://github.com/2324-y/AI-Studio-V2/blob/presentation/assets/coffee.mp4)
 
 </details>
 
@@ -128,6 +128,8 @@ AI Studio 采用**模块化单体与独立执行进程**。单条剪辑与批量
 </details>
 
 ### 工程文档
+
+[RELEASE-04 封存说明](docs/RELEASE-04.md) · [运维源码及模板](docs/RELEASE-04-Ops.md)
 
 [架构设计](docs/R2-A.md) · [素材与草稿](docs/DEV-03.md) · [批次调度](docs/DEV-04.md) · [剪辑规划](docs/DEV-06.md) · [配乐与混音](docs/DEV-07H.md) · [短片预览](docs/DEV-07S.md) · [协作规范](AGENTS.md) · [图标许可](https://github.com/2324-y/AI-Studio-V2/blob/presentation/assets/Lucide-LICENSE.txt)
 

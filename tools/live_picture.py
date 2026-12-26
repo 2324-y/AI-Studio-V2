@@ -85,7 +85,8 @@ def make_movie(delivery,capacity,config,sources,opened,frozen_doc,lane,ticket,lo
     scope=read(E/f'{stage}-scope.json')
     size=(1080,1920)
     from live_guard import RenderWindow, bounded, require_returned, same_prefix
-    framebytes=3110400
+    from cache_plan import FRAME_BYTES, demand, fit
+    framebytes=FRAME_BYTES
     index={v['i']:next(a for a in scope['pool']if a['version']==v['id']) for v in frozen_doc['versions']if v['i']}
     @contextmanager
     def get(i,a):
@@ -121,9 +122,22 @@ def make_movie(delivery,capacity,config,sources,opened,frozen_doc,lane,ticket,lo
     log('cache_limit',number=number,bytes=quota)
     needs={i:spans[index[i]['version']][1]for i in choice}
     log('cache_demand',number=number,required=sum(needs.values()),capacity=cap,streams=len(needs))
-    assert sum(needs.values())<=cap and free()>(10240+6144+512)*M
+    assert demand(spans, {v:len(source.clock.pts) for v,source in sources.items()})==sum(needs.values())
+    assert free()>(10240+6144+512)*M
+    assert hashfile(E/'selected.json')==result['selection']
     from live_cleanup import retire_cache
     with read_pin(root,True):
+        current_sizes={j:len(ledger(j)[0]['frames']) for j in store}
+        for j in fit(needs,current_sizes,cap):
+            with lane.take(57,cleanup=True):
+                require_returned(folder,read,store[j])
+                verified,_=ledger(j)
+                assert verified['complete'] and verified['file']==store[j]
+                why='extend' if current_sizes[j]<needs.get(j,0) else 'quota'
+                cache_event('evict_begin',verified,reason=why)
+                retire_cache(vol,root,scratch_id,folder,alive,only=store[j])
+                cache_event('evicted',verified)
+                log('cache_evict',key=store.pop(j),index=j,number=number,bytes=len(verified['frames'])*framebytes)
         for i in choice:
             with lane.take(70):
                 assert alive()
@@ -137,22 +151,15 @@ def make_movie(delivery,capacity,config,sources,opened,frozen_doc,lane,ticket,lo
                         cache_event('hit',rec,need=stop)
                         log('cache_hit',index=i,number=number,need=stop,key=path.name)
                         continue
-                def evict(j):
-                    require_returned(folder,read,store[j])
-                    verified,_=ledger(j)
-                    assert verified['complete'] and verified['file']==store[j]
-                    cache_event('evict_begin',verified,reason='extend' if i==j else 'quota')
-                    retire_cache(vol,root,scratch_id,folder,alive,only=store[j])
-                    cache_event('evicted',verified)
-                    log('cache_evict',key=store.pop(j),index=j,number=number,bytes=len(verified['frames'])*framebytes)
-                if i in store:evict(i)
+                assert i not in store
                 def reserved():
                     return sum(len(ledger(j)[0]['frames'])for j in store)+sum(
                         need for j,need in needs.items() if j not in store)
-                while reserved()>cap:
-                    evict(next(j for j in store if j not in needs))
-                # One bounded read-ahead per selected stream. Never expand unrelated pool members.
-                total=min(len(clock.pts),stop+min(250,cap-reserved()))
+                room=cap-reserved()
+                assert room>=0
+                # Don't decode speculative frames when there is no subsequent target.
+                ahead=min(250,room) if number<len(frozen_doc['targets']) else 0
+                total=min(len(clock.pts),stop+ahead)
                 path=paths(uuid4().hex)
                 assert sum(plain(p).st_size for p in root.iterdir() if p.is_file())+total*framebytes<=6144*M and total+sum(len(ledger(j)[0]["frames"]) for j in store)<=cap
                 entries=[]

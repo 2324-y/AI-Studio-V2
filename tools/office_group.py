@@ -30,6 +30,34 @@ def load_blob(path, limit=65536):
     return data
 
 
+def read_feed(feed, *, pause=time.sleep, tick=time.monotonic):
+    # os.replace may transiently deny a Windows reader during rename. No fallback,
+    # renewal, prior value, or retry of the transaction guarded by the observation.
+    require(feed.name.endswith((".registered-live.json",".office-live.json")) or
+            feed.name=="office-live.json","非监护文件")
+    deadline=tick()+.09
+    for i in range(6):
+        try:
+            require(feed.is_absolute() and feed.parent.resolve(strict=True)==feed.parent,"监护目录重定向")
+            # Python's Windows CRT may map sharing violations to EACCES without
+            # winerror. Take the read handle before evaluating replaceable metadata.
+            with feed.open("rb") as stream:
+                stat=os.fstat(stream.fileno())
+                require(feed.resolve(strict=True)==feed and not feed.lstat().st_file_attributes & 1024
+                        and stat.st_nlink==1 and os.path.samestat(stat,feed.stat()), "监护文件身份异常")
+                data=stream.read(65537)
+                require(0<len(data)<=65536, "监护记录长度异常")
+        except PermissionError as exc:
+            handled=(getattr(exc,"winerror",None) in (5,32,33)
+                     or (getattr(exc,"winerror",None) is None and exc.errno==13))
+            if i==5 or not handled or tick()+.01>=deadline:
+                raise
+            pause(.01)
+            continue
+        require(tick()<=deadline or i==0,"快照换代超时")
+        return json.loads(data,object_pairs_hook=unique)
+
+
 def digest(data):
     return sha256(data).hexdigest()
 
@@ -55,12 +83,17 @@ def routes(site):
     profile = site.get("profile","Private")
     require(profile in ("Private","Public"), "网络配置文件未登记")
     if profile == "Public":
-        # Explicit narrow exception. A Public interface never falls back to a subnet grant.
-        require(len(peers)==1 and site.get("peer_exception")=="restricted-single/1"
-                and site["rule_name"]=="BLV2-"+site["change"]+"-Allow"
+        # Active staff must also bind these exact peers to admin-pinned approvals.
+        narrow=(site.get("peer_exception")=="restricted-single/1"
+                and len(peers)==1 and site.get("approved_peer")==peers[0])
+        staff=(site.get("peer_exception")=="staff-explicit/1"
+               and site.get("approved_peers")==list(peers)
+               and site.get("peers")==list(peers) and len(peers)>0
+               and site.get("access")=="registered-staff/1"
+               and site.get("approved_peer") is None)
+        require((narrow or staff) and site["rule_name"]=="BLV2-"+site["change"]+"-Allow"
                 and site.get("deny_name")=="BLV2-"+site["change"]+"-Block"
-                and site.get("adapter") and site.get("approved_peer")==peers[0],
-                "公用网卡仅限独立核准的验收单机")
+                and site.get("adapter"), "公用网卡必须逐地址核准")
     rule = dict(name=site["rule_name"], protocol="TCP", direction="Inbound", action="Allow",
                 profile=profile, enabled=True, edge="Block", interface=site["interface"],
                 local=site["address"], port=site["external"], remote=list(peers),
@@ -68,12 +101,23 @@ def routes(site):
     return plan, peers, rule
 
 
+def complement(hosts):
+    numbers=sorted(int(ipaddress.IPv4Address(s)) for s in hosts)
+    require(numbers and len(numbers)==len(set(numbers)) and 1<numbers[0] and numbers[-1]<2**32-2,
+            "地址重复或不可用")
+    out=[]
+    left=0
+    for stop in numbers+[1<<32]:
+        if left<stop:
+            a,b=map(ipaddress.IPv4Address,(left,stop-1))
+            out.append(str(a) if a==b else f"{a}-{b}")
+        left=stop+1
+    return sorted(out)
+
+
 def deny_rule(site, allowed):
     require(allowed==routes(site)[2] and allowed["profile"]=="Public", "非授权的额外规则")
-    peer = int(ipaddress.IPv4Address(allowed["remote"][0]))
-    require(1 < peer < 2**32-2,"不可用地址")
-    remote = ["0.0.0.0-"+str(ipaddress.IPv4Address(peer-1)),
-              str(ipaddress.IPv4Address(peer+1))+"-255.255.255.255"]
+    remote = complement(allowed["remote"])
     return dict(allowed,name=site["deny_name"],action="Block",remote=remote)
 
 
@@ -187,7 +231,9 @@ class Registered:
                             and interface_present(self.site) and digest(load_blob(self.file)) == g["site_pin"],
                             "网卡或现场变更")
                     feed = self.root.parent/(g["slot"]+".office-live.json") if g.get("separate") else self.root/"office-live.json"
-                    obs = json.loads(load_blob(feed), object_pairs_hook=unique)
+                    obs = read_feed(feed)
+                    now=time.time()
+                    require(now<g["until"] and time.monotonic()<self.limit,"办公授权已结束")
                     observations(self.site, self.rule, obs, g, now)
                     require(obs["owner_pid"] == os.getpid(), "宿主身份变化")
                     if self.bound:

@@ -54,6 +54,17 @@ def decode(probe, path, suffix, source):
                 suffix, "-threads", "1", "-i", str(path), "-map", "0:a:0", "-vn", "-ac", "1",
                 "-ar", str(rate), "-threads", "1", "-f", "s16le", "-"]
         pcm = probe.call("ffmpeg", args, (source.length(rate)+2)*2)
+        # A short native decode is never eligible. Some swresample flushes
+        # stop at floor. Recover only the last in-timeline sample, and
+        # require an identical prefix down to the last byte of the first decode.
+        whole, remainder = divmod(source.samples * rate, source.rate)
+        if source.rate in clocks and remainder and whole and len(pcm) == 2 * whole:
+            end = whole + 1
+            graph = f"apad=pad_len=256,aresample={rate},atrim=end_sample={end}"
+            i = args.index("-ar")
+            flushed = probe.call("ffmpeg", args[:i] + ["-af", graph] + args[i:], (end+2)*2)
+            check(len(flushed) == end*2 and flushed.startswith(pcm), "speech_truncated")
+            pcm = flushed
         check(len(pcm) % 2 == 0 and 0 <= len(pcm)//2*source.rate - source.samples*rate
               < source.rate, "speech_truncated")
         clocks[rate] = pcm
@@ -79,11 +90,9 @@ class Transcript:
 
     def pages(self):
         """Break only at observed word boundaries. Keep low-confidence and zero-duration words."""
-        pages = []
-        start = 0
         words = self.words
-        # Prefer sentence ends, then pauses. Never fabricate timings for an oversized token.
-        while start < len(words):
+
+        def legal(start):
             lo = words[start].start
             text = ""
             choices = []
@@ -105,7 +114,28 @@ class Transcript:
                 pause = end or words[j+1].start-hi >= self.source.rate//4
                 priority = (int(end), int(bare[-1] in "。！？.!?，,") + int(pause), j)
                 choices.append((priority, j+1, hi, bare))
+            return choices
+
+        # Leave the original preference order intact. Only roll back a break
+        # if its suffix cannot finish with the same timing and count bounds.
+        pages = []
+        start = 0
+        needed = None
+        while start < len(words):
+            choices = legal(start)
+            if needed is None and (not choices or len(pages) == 100):
+                needed = [len(words)+1] * len(words) + [0]
+                for i in range(len(words)-1, -1, -1):
+                    needed[i] = min((1+needed[j] for _,j,_,_ in legal(i)), default=len(words)+1)
+                check(needed[0] <= len(words), "caption_timing")
+                check(needed[0] <= 100, "caption_count")
+                pages.clear()
+                start = 0
+                continue
+            if needed is not None:
+                choices = [c for c in choices if needed[c[1]] <= min(len(words), 99-len(pages))]
             check(choices, "caption_timing")
+            lo = words[start].start
             _, start, hi, line = max(choices)
             pages.append(dict(start=lo, end=hi, text=line))
         check(0 < len(pages) <= 100, "caption_count")

@@ -18,18 +18,19 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
-def demand(size, count):
+def demand(size, count, *, cache_mib=1344):
+    check(type(cache_mib) is int and cache_mib in (1344,4096), "cache limit")
     check(integer(size) and 0 < size <= 1024*M and integer(count) and 1 <= count <= 20, "batch")
-    return dict(parts=size, assembled=size, raw_cache=1344*M, films=count*256*M,
+    return dict(parts=size, assembled=size, raw_cache=cache_mib*M, films=count*256*M,
                 intermediate=256*M, pg_including_wal=512*M, evidence=512*M, exit=512*M,
                 saved=count*256*M, client_temp=512*M)
 
 
-def _measure(data, limit=LIMIT):
+def _measure(data, limit=LIMIT, *, cache_mib=1344):
     check(data["schema"] == "capacity/1" and data["source"].strip() and data["asof"].strip(),
           "ledger")
     check(datetime.fromisoformat(data["asof"]).tzinfo is not None, "timestamp")
-    scope = demand(data["inputs"], data["targets"])
+    scope = demand(data["inputs"], data["targets"], cache_mib=cache_mib)
     volumes = data["volumes"]
     check(set(volumes) == set("CDEF") and all(integer(n) for n in volumes.values()), "volume")
     check(data["expected_binding"] == data["binding"] and data["binding"].strip(), "wrong_volume")

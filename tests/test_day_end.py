@@ -32,6 +32,7 @@ class LocalRows:
     """Run the actual closure statements on an in-memory fixture. Translate PG syntax only."""
     def __init__(self):
         db = self.conn = sqlite3.connect(":memory:")
+        db.create_function("regexp", 2, lambda pat, s: int(bool(re.fullmatch(pat,s or ""))))
         db.create_function("clock_timestamp", 0, lambda: 900)
         db.create_function("gen_random_uuid", 0, lambda: str(uuid4()))
         db.executescript("""
@@ -41,7 +42,7 @@ class LocalRows:
                  pending_boot,plan_id,voice,boot_cancelled,review_reason);
           CREATE TABLE stages(id PRIMARY KEY,batch_id,ordinal,state,version,progress,retry_at,voice);
           CREATE TABLE candidates(id, batch_id,ordinal,task,target,attempt,generation,expiry,entity,receipt,
-                  proof,state,reserved);
+                  proof,state,reserved,binding);
           CREATE TABLE publications(id, target,generation,expiry);
           CREATE TABLE attempts(id,task_id,version,released,state);
           CREATE TABLE queue_runtime(singleton,boot,ready,epoch,started,panel_revision DEFAULT 0);
@@ -68,6 +69,8 @@ class LocalRows:
 
     def execute(self, sql, args=()):
         sql = re.sub(r" FOR UPDATE(?: OF [a-z,]+)?", "", sql.replace("studio.", ""))
+        sql = sql.replace(" ~ ", " REGEXP ").replace("'false'::jsonb","'false'")
+        sql = re.sub(r"(c[.](?:attempt|generation|receipt))::text", r"CAST(\1 AS TEXT)", sql)
         sql = sql.replace("SELECT FROM", "SELECT 1 FROM").replace("%s", "?")
         sql = sql.replace("RETURNING a.id,s.id,a.version", "RETURNING id,task_id,version")
         sql = sql.replace("UPDATE attempts a SET", "UPDATE attempts AS a SET")

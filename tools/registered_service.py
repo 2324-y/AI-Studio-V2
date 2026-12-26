@@ -98,7 +98,7 @@ def capacity(ledger, config, binding, *, now, extra=0, kind="inputs", reserved=N
             "原始预留依据无效")
     current=dict(reserve)
     current["uploads" if kind=="inputs" else "candidates"]+=extra
-    result=_measure(dict(ledger,reserved=current),limit=policy)
+    result=_measure(dict(ledger,reserved=current),limit=policy,cache_mib=config.get("cache_mib",1344))
     require(result["status"]=="PASS" and min(result["margin"].values())>=0
             and result["db_margin"]>=0 and min(ledger["volumes"].values())>=MARGIN, "容量不足")
     return result
@@ -242,6 +242,11 @@ def scoped_window(config,clock=time.time):
                 "准入配置摘要不一致")
         return json.loads(raw,object_pairs_hook=unique)
     gate=load(slot+".grant",config["permit"])
+    from staff_grant import STAFF,reconcile
+    staff=data.get('access')==STAFF
+    if staff:
+        require(gate.get("format")=="registered-slot/2" and gate.get("access")==STAFF,
+                "营业入口不接受历史槽位")
     anchor=load("lock.json",config["lock"])
     permit=load("acceptance.json",gate["authorization"])
     if gate.get("format")=="registered-slot/2":
@@ -261,8 +266,9 @@ def scoped_window(config,clock=time.time):
                 term["until"]==authority["until"] and
                 authority["since"]*10**7+621355968000000000==master["issued"] and
                 authority["until"]*10**7+621355968000000000==master["expires"] and
-                authority["host"]==1800 and authority["budget"]==5600 and authority["reserve"]==300 and
-                authority["access"]==data["access"]=="restricted" and
+                ((staff and reconcile(master,authority,gate,data,paid,config)) or
+                 (not staff and authority["host"]==1800 and authority["budget"]==5600 and
+                  authority["reserve"]==300 and authority["access"]==data["access"]=="restricted")) and
                 authority["scope"]==master["scope"] and authority["version"]==master["version"] and
                 authority["instance"]==master["instance"] and
                 authority["K2"]==master["K2"]=="pending" and
@@ -284,7 +290,7 @@ def scoped_window(config,clock=time.time):
         and plan["profile"]=="registered-plan/1" and plan["production"] is False and plan["enabled"] is False
         and plan["K2"]=="pending" and plan["channels"]==1 and plan["tree_mib"]==2048
         and plan["render_lease"]==config["render_lease"]==50
-        and plan["cache_mib"]==config["cache_mib"]==1344,"未核实独立准入许可或登记身份")
+        and plan["cache_mib"]==config["cache_mib"]==(master["cache_mib"] if staff else 1344),"未核实独立准入许可或登记身份")
     from registered_accounts import account_mode
     account_mode(data,gate,permit)
     cap=gate["seconds"]
@@ -316,8 +322,9 @@ def bind_host(config,observer):
         and Path(config["asr_work"])==Path(config["work"])/config["slot"]
         and Path(config["work"]).resolve()==Path(config["work"]), "缓存或实例不匹配")
     def snapshot():
+        from office_group import read_feed
+        obs=read_feed(observer.dir/(observer.tag+".registered-live.json"))
         instant=time.time()
-        obs=read(observer.dir/(observer.tag+".registered-live.json"))
         require(0<=instant-obs["at"]<15 and obs["slot"]==config["slot"]
                 and obs["permit"]==config["permit"] and obs["pid"]==os.getpid()
                 and obs["boot"]==config["lock"] and obs["binding"]==config["binding"]

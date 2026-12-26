@@ -126,7 +126,7 @@ def occupied_before(db, doc, ctx):
     # No dependency on the continued existence of the old MP4 or its transfer.
     rows = db.execute("""SELECT t.state,t.registration,p.id,e.facts,t.ordinal,t.plan_id,
             (t.pending_boot IS NULL AND t.registered_version IS NULL AND t.original_expiry IS NULL
-             AND EXISTS (
+             AND (EXISTS (
                 SELECT 1 FROM studio.stages s JOIN studio.attempts a
                   ON a.task_id=s.id AND a.version=s.version
                 WHERE s.batch_id=t.batch_id AND s.role='render' AND s.ordinal=t.ordinal
@@ -134,6 +134,15 @@ def occupied_before(db, doc, ctx):
                   AND a.state='FAILED' AND a.released
                   AND NOT EXISTS (SELECT 1 FROM studio.attempts h
                                   WHERE h.task_id=s.id AND NOT h.released))
+                 OR EXISTS (SELECT FROM studio.stages s JOIN studio.queue_events q
+                    ON q.batch_id=s.batch_id AND q.task_id=s.id AND q.ordinal=s.ordinal
+                    AND q.event='cache_rejected' AND q.error_code='cache_capacity'
+                    AND q.artifact_id=t.plan_id AND q.execute_version=0 AND q.attempt_id IS NULL
+                    WHERE s.batch_id=t.batch_id AND s.ordinal=t.ordinal AND s.voice=t.voice
+                      AND s.role='render' AND s.state='FAILED' AND s.version=0
+                      AND s.progress=0 AND s.retry_at IS NULL
+                      AND NOT EXISTS(SELECT FROM studio.attempts a WHERE a.task_id=s.id)
+                      AND NOT EXISTS(SELECT FROM studio.candidates c WHERE c.task=s.id)))
              AND NOT EXISTS (SELECT 1 FROM studio.candidates c WHERE c.batch_id=t.batch_id
                              AND (c.ordinal=t.ordinal OR c.target=t.plan_id))
              AND NOT EXISTS (SELECT 1 FROM studio.publications f WHERE f.target=t.plan_id))

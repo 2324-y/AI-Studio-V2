@@ -98,7 +98,17 @@ def inventory(db, volume, limits):
             require((volume.purpose=='test' or volume.authority().binding==volume.binding) and all(x is None for x in row[8:]) and row[3]
                     and row[4]==row[3]+timedelta(hours=72) and type(entity) is dict
                     and db.execute("""SELECT 1 FROM studio.candidates c WHERE id=%s
-                        AND proof->>'qc'='FAIL' AND proof->>'entity'=%s AND receipt IS NOT NULL
+                        AND (proof->>'qc'='FAIL' OR (c.proof->>'qc'='NOT_RUN' AND c.proof->>'K2'='NOT_RUN'
+        AND c.proof->>'reason'='writer_exit_before_qc' AND c.proof->'production'='false'::jsonb
+        AND c.proof->>'attempt'=c.attempt::text AND c.proof->>'generation'=c.generation::text
+        AND c.proof->>'previous'=c.binding->>'epoch' AND c.proof->>'receipt'=c.receipt::text
+        AND c.proof->>'exit' ~ '^[0-9a-f]{64}$' AND c.proof->>'writer' ~ '^[0-9a-f]{64}$'
+        AND c.proof->>'frontier' ~ '^[0-9a-f]{64}$'
+        AND EXISTS(SELECT FROM studio.queue_events e WHERE e.event='candidate_aborted'
+          AND e.error_code='writer_exit_before_qc' AND e.artifact_id=c.id AND e.attempt_id=c.attempt
+          AND e.ordinal=c.ordinal AND e.batch_id=c.batch_id AND e.task_id=c.task
+          AND e.original_expiry=c.expiry AND e.execute_version=c.generation)
+        AND NOT EXISTS(SELECT FROM studio.publications p0 WHERE p0.target=c.target OR p0.id=c.id)) IS TRUE) AND proof->>'entity'=%s AND receipt IS NOT NULL
                         AND NOT EXISTS (SELECT 1 FROM studio.publications WHERE target=c.target)""",
                         (key,entity["sha"])).fetchone(), "未能核实不合格候选")
         else:

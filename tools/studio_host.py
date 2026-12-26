@@ -376,7 +376,8 @@ def operate(command, config, obs):
                         log("drain_requested",active=lane.deadline is not None)
                     return requested
                 require(worker.is_alive() and obs.live(), "工作台未就绪")
-                log("ready",origin=origin,command=command,message="受限联调已就绪" if registered else "隔离工作台已就绪")
+                log("ready",origin=origin,command=command,message=("办公工作台已就绪" if registered and accounts.staff else
+                    "受限联调已就绪" if registered else "隔离工作台已就绪"))
                 note(obs.control/"ready.json",dict(origin=origin,pid=obs.pid,epoch=str(core.epoch)))
                 if session:
                     first = time.monotonic_ns()

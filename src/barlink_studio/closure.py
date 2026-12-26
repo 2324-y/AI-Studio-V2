@@ -71,7 +71,17 @@ def finalize(db, batch, safety=None, *, seal_review=False, day_end=False):
     if (day_end or state != "CANCELLING") and db.execute(
             """SELECT 1 FROM studio.candidates c WHERE c.batch_id=%s
              AND NOT (c.state='INVALID' AND c.reserved=0 AND c.entity IS NOT NULL AND c.receipt IS NOT NULL
-                 AND c.proof->>'qc' IS NOT DISTINCT FROM 'FAIL'
+                 AND (c.proof->>'qc' IS NOT DISTINCT FROM 'FAIL' OR (c.proof->>'qc'='NOT_RUN' AND c.proof->>'K2'='NOT_RUN'
+        AND c.proof->>'reason'='writer_exit_before_qc' AND c.proof->'production'='false'::jsonb
+        AND c.proof->>'attempt'=c.attempt::text AND c.proof->>'generation'=c.generation::text
+        AND c.proof->>'previous'=c.binding->>'epoch' AND c.proof->>'receipt'=c.receipt::text
+        AND c.proof->>'exit' ~ '^[0-9a-f]{64}$' AND c.proof->>'writer' ~ '^[0-9a-f]{64}$'
+        AND c.proof->>'frontier' ~ '^[0-9a-f]{64}$'
+        AND EXISTS(SELECT FROM studio.queue_events e WHERE e.event='candidate_aborted'
+          AND e.error_code='writer_exit_before_qc' AND e.artifact_id=c.id AND e.attempt_id=c.attempt
+          AND e.ordinal=c.ordinal AND e.batch_id=c.batch_id AND e.task_id=c.task
+          AND e.original_expiry=c.expiry AND e.execute_version=c.generation)
+        AND NOT EXISTS(SELECT FROM studio.publications p0 WHERE p0.target=c.target OR p0.id=c.id)) IS TRUE)
                  AND c.proof->>'entity' IS NOT DISTINCT FROM c.entity->>'sha'
                  AND EXISTS(SELECT FROM studio.attempts a WHERE a.id=c.attempt AND a.released
                     AND a.version=c.generation AND a.state IN ('FAILED','REVOKED'))
@@ -137,6 +147,31 @@ def finalize(db, batch, safety=None, *, seal_review=False, day_end=False):
                (terminal, batch))
     audit(db, batch, "closed")
     return terminal
+
+
+def reject_cache_demand(db, batch, number, target, required, capacity, safety):
+    """No render attempt. Only an untouched eligible target can be declined."""
+    from .execution import eligible
+    ensure(type(safety) is Isolation and safety.safe(), "isolation_unknown")
+    ensure(type(required) is int and type(capacity) is int and required > capacity > 0, "invalid")
+    ensure(head(db) == (batch, "RUNNING") and not occupied(db, batch), "resource_held")
+    row = db.execute("""SELECT s.id,s.version FROM studio.targets t JOIN studio.stages s
+        ON s.batch_id=t.batch_id AND s.ordinal=t.ordinal AND s.voice=t.voice AND s.role='render'
+        WHERE t.batch_id=%s AND t.ordinal=%s AND t.plan_id=%s AND t.state='WAITING'
+          AND t.registration IS NULL AND t.registered_version IS NULL AND t.original_expiry IS NULL
+          AND t.pending_boot IS NULL AND s.state='PENDING' AND s.version=0
+          AND s.progress=0 AND s.retry_at IS NULL
+          AND NOT EXISTS(SELECT FROM studio.attempts a WHERE a.task_id=s.id)
+          AND NOT EXISTS(SELECT FROM studio.candidates c WHERE c.task=s.id OR c.target=t.plan_id
+                       OR (c.batch_id=t.batch_id AND c.ordinal=t.ordinal))
+          AND NOT EXISTS(SELECT FROM studio.publications p WHERE p.target=t.plan_id)
+        FOR UPDATE OF t,s""", (batch, number, target)).fetchall()
+    ensure(len(row)==1 and eligible(db, "render", batch)==row[0], "stale")
+    task, version = row[0]
+    ensure(db.execute("""UPDATE studio.stages SET state='FAILED' WHERE id=%s AND version=0
+                       AND state='PENDING'""", (task,)).rowcount == 1, "stale")
+    audit(db,batch,"cache_rejected",task=task,number=number,artifact=target,
+          version=version,error="cache_capacity")
 
 
 def reject_duplicate(db, batch, reason, safety):
