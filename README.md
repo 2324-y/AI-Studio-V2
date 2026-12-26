@@ -9,12 +9,11 @@
 <a name="demo"></a>
 <p align="center"><img width="100%" alt="晨间咖啡店 · 跟着店主、靠近咖啡、走过街角三组同步分镜" src="https://raw.githubusercontent.com/2324-y/AI-Studio-V2/presentation/assets/demo.gif"></p>
 
-<details>
-<summary><strong>有声演示 · 00:12</strong> · 钢琴与咖啡店环境声，旁白以字幕呈现</summary>
+**有声演示 · 00:12**　钢琴与咖啡店环境声，旁白以字幕呈现。
 
-[下载有声演示（MP4 · 1.88 MB）](https://github.com/2324-y/AI-Studio-V2/raw/refs/heads/presentation/assets/coffee.mp4) · [查看视频文件](https://github.com/2324-y/AI-Studio-V2/blob/presentation/assets/coffee.mp4)
+https://github.com/user-attachments/assets/230cfb5b-a091-4cec-b73e-6edbd3621f28
 
-</details>
+[下载演示视频（MP4 · 1.88 MB）](https://github.com/2324-y/AI-Studio-V2/raw/refs/heads/presentation/assets/coffee.mp4)
 
 ## 剪辑示例
 
