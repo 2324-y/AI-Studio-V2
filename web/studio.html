@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Barlink AI Studio · 工作台</title>
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="portal.css">
+  <script src="studio.js" type="module"></script>
+</head>
+<body class="signedOut">
+<aside id="rail" aria-label="主导航"></aside>
+<div class="surface">
+<header><div id="bar" class="wide"></div></header>
+<main class="wide">
+  <div id="warning" role="alert" hidden></div>
+  <div id="app" aria-label="剪辑工作台">正在核验会话…</div>
+</main></div>
+<dialog id="pop" aria-labelledby="heading"></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<input id="picker" type="file" hidden multiple>
+</body></html>

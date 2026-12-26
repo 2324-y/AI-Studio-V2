@@ -1,0 +1,14 @@
+[project]
+name = "barlink-studio"
+version = "0.1.0.dev0"
+description = "Barlink AI Studio V2"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[project.optional-dependencies]
+core = ["psycopg[binary]==3.3.10"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
